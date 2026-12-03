@@ -1,0 +1,43 @@
+# Every layer of the decoder, at both useful poolings, 100 seeds.
+#
+# WHY THIS AND NOT ANOTHER 10-POINT SWEEP. The original layer sweep sampled 10
+# of 29 layers at 5 seeds and the result -- accuracy rising monotonically to the
+# final layer -- was used to falsify the "middle layers carry the most
+# transferable signal" hypothesis. That conclusion deserves the full curve
+# rather than 10 points, because a monotone fit through 10 noisy samples and a
+# genuinely monotone curve look the same at 5 seeds.
+#
+# Measured cost makes this almost free: the bank is built once and holds EVERY
+# layer, so sweeping layers adds no forward passes at all
+# (test_layer_sweep_reuses_one_feature_bank). 58 configs x 100 seeds is about
+# 48 minutes of pure head fitting, and the banks are already warm from
+# headline_v4 if that ran first.
+#
+# cls is excluded here: on a causal LM it reads the first token and lands near
+# chance, so it would spend a third of the budget re-measuring a floor
+# headline_v4 already establishes.
+
+experiment: depth_decoder
+
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+        20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37,
+        38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55,
+        56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73,
+        74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91,
+        92, 93, 94, 95, 96, 97, 98, 99]
+
+fixed:
+  arm: decoder
+  model: Qwen/Qwen2.5-1.5B
+  per_class: 600
+  split: template_disjoint_balanced
+  backend: numpy
+  max_epochs: 200
+  run_gate: false
+
+axes:
+  pooling: [last, mean]
+  # 0 is the embedding output, 28 is the final layer. Absolute indices are
+  # valid here because the model is fixed.
+  layer: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+          19, 20, 21, 22, 23, 24, 25, 26, 27, 28, mean]

@@ -1,0 +1,49 @@
+# The headline arm comparison, properly powered. Supersedes arm_pooling_v3.
+#
+# WHAT CHANGED AND WHY. v3 ran 25 seeds at per_class=200. Two things about that
+# turned out to matter more than the arms:
+#
+#   1. Magnitudes moved between corpora. acc_contrastive went +0.1397 -> +0.0201
+#      and overall accuracy inverted its verdict. The per-cell results held. So
+#      the fix is not more seeds on aggregates, it is enough data per CELL that
+#      each cell can be read on its own.
+#   2. At per_class=200 the numeric and textual contrastive dev cells held ~17
+#      examples, where one example moves the score 6 points.
+#
+# per_class=600 puts ~51 examples in each of those cells, and 100 seeds halves
+# the interval again relative to 25. Measured cost: 495 ms per config-seed, so
+# 24 configs x 100 seeds is about 40 minutes of fitting plus six forward passes.
+#
+# The vocabulary expansion of 2026-11-03 is what makes per_class=600 possible at
+# all: the previous vocabulary capped generate() at 432 before it ran out of
+# unique textual questions.
+#
+#   GPUS=2 bash scripts/node/run_batch.sh      # runs this and the rest in order
+
+experiment: headline_v4
+
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+        20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37,
+        38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55,
+        56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73,
+        74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91,
+        92, 93, 94, 95, 96, 97, 98, 99]
+
+fixed:
+  per_class: 600
+  backend: numpy
+  max_epochs: 200
+  run_gate: false
+
+axes:
+  arm: [decoder, encoder]
+  split: [template_disjoint, template_disjoint_balanced]
+  # cls included for the decoder's floor: on a causal LM it reads the first
+  # token, which has attended to nothing, and it landed near chance in v2/v3.
+  # Keeping it is a positive control that pooling reaches the arm at all --
+  # which is exactly the bug that voided arm_pooling v1.
+  pooling: [cls, last, mean]
+  # Depth-relative ONLY. Qwen2.5-1.5B has 28 layers and bge-base has 12, so an
+  # absolute index means a different depth in each and the arms stop being
+  # comparable. select_layers raises rather than wrapping, so this is enforced.
+  layer: [-1, mean]

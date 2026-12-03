@@ -1,0 +1,62 @@
+# SUPERSEDED by arm_pooling.yaml (experiment arm_pooling_v3). DO NOT RE-RUN.
+#
+# Two reasons, and the second makes this file actively dangerous:
+#
+# 1. It fixes `pooling: last` for both arms, measuring each architecture at a
+#    configuration that is not its best. The decoder's best measured config
+#    (layer 28 + mean, 0.9461) sits ABOVE the encoder's best number here
+#    (0.9261), so this table named a winner the wider evidence contradicts.
+#
+# 2. Its stored records are NO LONGER REPRODUCIBLE from this file. When they
+#    were produced, _build_extractor hardcoded pooling="cls" on the encoder arm
+#    and ignored the requested pooling, so `pooling: last` had no effect there
+#    and bge actually ran at CLS. That hardcode is now fixed, so a re-run would
+#    honour `pooling: last` and produce genuinely different encoder numbers
+#    under the same experiment name and the same config -- which nothing would
+#    flag, because neither the corpus nor the config changed.
+#
+# The existing arm_comparison records stay valid as measurements of "decoder at
+# last-token pooling vs encoder at CLS". They are simply not what their config
+# says they are. See artifacts/findings/002, R4.
+#
+# The main results table: decoder vs encoder vs TF-IDF, same split, same seeds.
+#
+# This is the comparison the project is built around. Three things make the
+# numbers comparable: identical dataset, identical split per seed, identical
+# head and training procedure. Only the feature source changes.
+#
+# NOTE: this sweep varies `arm`, which changes the feature extractor, so unlike
+# layer_sweep it needs one forward pass per arm rather than one in total. Run it
+# after layer_sweep so the decoder's cache is already warm.
+#
+# TF-IDF is in the table on purpose. It is the floor any learned representation
+# has to clear, and on the contrastive subset it is the only honest baseline.
+# See artifacts/findings/001_dataset_leakage.md.
+#
+#   chartgen sweep configs/sweeps/arm_comparison.yaml
+#
+# Report alongside it, from a separate run:
+#   chartgen router-run --arm decoder --layer <best>   (the winner, for the paired test)
+
+experiment: arm_comparison
+
+seeds: [0, 1, 2, 3, 4]
+
+fixed:
+  split: template_disjoint
+  backend: numpy
+  max_epochs: 200
+  run_gate: false
+  pooling: last
+
+axes:
+  # The sweep runner reads `arm` to pick the extractor and `layer` to slice that
+  # arm's cached bank.
+  arm: [decoder, encoder]
+  # ONLY depth-relative specs here. Qwen2.5-1.5B has 28 layers and bge-base has
+  # 12, so an absolute index means a different depth in each model and the
+  # comparison would not be like for like. -1 is "final layer" in both and
+  # 'mean' averages whatever layers each model has. select_layers now raises on
+  # an out-of-range absolute index rather than wrapping it, so this is enforced
+  # rather than merely documented.
+  layer: [-1, mean]

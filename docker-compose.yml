@@ -1,0 +1,47 @@
+# Postgres with pgvector for local development.
+#
+#   docker compose up -d
+#   make db-migrate
+#
+# The pgvector image is Postgres with the extension already built, which avoids
+# compiling it. Pinned to a specific tag rather than :latest so the database the
+# demo runs against in December is the one it was developed against.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: chartgen-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: chartgen
+      POSTGRES_USER: chartgen
+      POSTGRES_PASSWORD: chartgen
+      # Faster index builds and sorts for a single-user dev database. Do not
+      # copy these to anything shared.
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    command:
+      - postgres
+      # HNSW index builds are memory-hungry; the default 64MB makes them slow.
+      - -c
+      - maintenance_work_mem=512MB
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - work_mem=32MB
+      # Log anything slow, so a retrieval query that falls back to a sequential
+      # scan is visible rather than merely sluggish.
+      - -c
+      - log_min_duration_statement=1000
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chartgen -d chartgen"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
+    name: chartgen-pgdata

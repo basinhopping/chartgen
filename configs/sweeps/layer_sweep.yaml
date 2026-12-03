@@ -1,0 +1,42 @@
+# Which decoder layer carries the most usable signal for routing?
+#
+# The headline secondary finding. Hidden states are computed once for every
+# layer in a single forward pass and cached, so this entire sweep costs one
+# GPU pass over 600 questions regardless of how many layers are listed.
+#
+# Expectation worth stating before the run: middle layers should beat the final
+# layer, because the last layer of a causal LM is specialised for next-token
+# prediction rather than for representing the input. If the final layer wins,
+# that is the more interesting result and worth reporting as such.
+#
+# Qwen2.5-1.5B has 28 transformer layers, so hidden_states has 29 entries:
+# index 0 is the embedding output, 28 is the final layer.
+#
+#   chartgen sweep configs/sweeps/layer_sweep.yaml
+
+experiment: layer_sweep
+
+seeds: [0, 1, 2, 3, 4]
+
+fixed:
+  arm: decoder
+  model: Qwen/Qwen2.5-1.5B
+  pooling: last
+  batch_size: 16
+  split: template_disjoint
+  backend: numpy
+  max_epochs: 200
+  run_gate: false        # the gate runs once via `chartgen gate`, not per config
+
+axes:
+  layer:
+    - 0                  # embedding output: the no-contextualisation control
+    - 4
+    - 7
+    - 11
+    - 14                 # middle
+    - 18
+    - 21
+    - 25
+    - 28                 # final layer
+    - mean               # mean over all transformer layers

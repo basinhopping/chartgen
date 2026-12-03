@@ -1,0 +1,34 @@
+# How much labelled data does the trained head need?
+#
+# Locates the crossover where the trained head overtakes the zero-shot prompted
+# decoder. At a few hundred examples the prompted model may still win, which is
+# itself a result worth reporting rather than a failure.
+#
+# Run this on the best layer from layer_sweep rather than guessing one, and run
+# the prompted arm separately to get the line to compare against:
+#
+#   chartgen sweep configs/sweeps/layer_sweep.yaml
+#   # read the best layer out of artifacts/runs/index.csv, set it below
+#   chartgen sweep configs/sweeps/trainsize_sweep.yaml
+
+experiment: trainsize_sweep
+
+seeds: [0, 1, 2, 3, 4]
+
+fixed:
+  arm: decoder
+  model: Qwen/Qwen2.5-1.5B
+  pooling: last
+  layer: 14              # <- replace with the winner from layer_sweep
+  split: template_disjoint
+  backend: numpy
+  max_epochs: 200
+  run_gate: false
+
+axes:
+  n_train:
+    - 50
+    - 100
+    - 250
+    - 500
+    - 600

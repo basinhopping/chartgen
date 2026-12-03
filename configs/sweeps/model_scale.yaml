@@ -1,0 +1,41 @@
+# Does the first-mention heuristic survive scale?
+#
+# THE QUESTION. findings/005 established that the decoder encodes word order and
+# spends it on a first-mention heuristic: 0.7759 when the target leads, 0.0000
+# when it does not, against bag-of-words controls at 0.012. That is a 1.5B
+# model. The obvious objection is that it is a small-model artifact and a larger
+# decoder would track grammatical role properly.
+#
+# This sweep is the cheap half of answering that -- the same arm comparison
+# across a scaling ladder. The expensive half is re-running the subordination
+# probe per model, which is what scripts/subordination_probe.py --model does
+# once this confirms the models load.
+#
+# ONLY depth-relative layer specs. The three models have different depths (24,
+# 28, 36), so an absolute index is a different fraction of the stack in each.
+#
+# DISK. 0.5B is ~1GB and 3B is ~6GB on top of the 3.3GB already cached, against
+# 18GB free when this was written. 7B would be ~15GB and does NOT fit with
+# margin -- it is deliberately left out. Check `df -h ~` before adding it.
+
+experiment: model_scale
+
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+        20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37,
+        38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55,
+        56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73,
+        74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91,
+        92, 93, 94, 95, 96, 97, 98, 99]
+
+fixed:
+  arm: decoder
+  per_class: 600
+  split: template_disjoint_balanced
+  backend: numpy
+  max_epochs: 200
+  run_gate: false
+
+axes:
+  model: [Qwen/Qwen2.5-0.5B, Qwen/Qwen2.5-1.5B, Qwen/Qwen2.5-3B]
+  pooling: [last, mean]
+  layer: [-1, mean]

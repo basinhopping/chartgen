@@ -1,0 +1,35 @@
+# Does the "middle layers are better" result depend on the pooling?
+#
+# WHY THIS EXISTS. The layer sweep found accuracy rising monotonically with
+# depth, final layer best, which contradicts the widely reported finding that
+# middle layers carry the most transferable signal. The likely reason is the
+# pooling: that finding comes mostly from MEAN-pooled embedding models, while
+# the layer sweep used LAST-token pooling. With last-token pooling on a causal
+# LM, the final token's state at layer L has integrated context through L
+# layers, so depth monotonically buys aggregation.
+#
+# If that explanation is right, mean pooling should move the optimum earlier in
+# the stack. If mean pooling ALSO peaks at the final layer, the explanation is
+# wrong and the result is about this task rather than about pooling.
+#
+# Either way it is a real answer to a question the previous run raised, and it
+# costs one extra forward pass per pooling (the bank is cached per config).
+#
+#   chartgen sweep configs/sweeps/pooling_sweep.yaml
+
+experiment: pooling_sweep
+
+seeds: [0, 1, 2, 3, 4]
+
+fixed:
+  arm: decoder
+  model: Qwen/Qwen2.5-1.5B
+  batch_size: 16
+  split: template_disjoint
+  backend: numpy
+  max_epochs: 200
+  run_gate: false
+
+axes:
+  pooling: [last, mean, max]
+  layer: [0, 7, 14, 21, 28, mean]

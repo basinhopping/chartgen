@@ -1,0 +1,127 @@
+# The real main-results table: decoder vs encoder, each at its own best pooling,
+# with enough seeds to resolve the difference.
+#
+# WHY THIS REPLACES arm_comparison. That sweep fixed `pooling: last` for both
+# arms. Two things were wrong with it:
+#
+#   1. Last-token pooling handicaps the encoder. bge-base is trained for CLS or
+#      mean pooling; the last real token under right padding is a defensible but
+#      non-standard readout for a bidirectional model.
+#   2. It handicaps the decoder too. arm_comparison reported decoder=0.8963 at
+#      layer -1, but decoder + layer 28 + MEAN pooling measured 0.9461 in
+#      pooling_sweep -- above the encoder's best number in arm_comparison. The
+#      table therefore named a winner that the wider evidence contradicts.
+#
+# Comparing two architectures each at its weaker configuration is not a fair
+# comparison, it is just two handicaps of unequal size. So pooling varies here
+# and the comparison is best-vs-best.
+#
+# WHY 25 SEEDS. Every paired test on 5 seeds came back spanning zero:
+#
+#   layer 28, mean vs last, accuracy    +0.0498 [-0.0256, +0.1252]  3/5
+#   layer 28, mean vs last, contrastive +0.0410 [-0.1017, +0.1837]  2/5
+#   layer 21 vs 28, contrastive         +0.0382 [-0.0303, +0.1067]  3/5
+#   layer 21 vs 14, contrastive         +0.0831 [-0.0083, +0.1745]  4/5
+#
+# From the first of those, half-width 0.0754 = t(4)/sqrt(5) * sd = 1.2415 * sd,
+# so the paired per-seed sd is about 0.061. Half-width scales as t(n-1)/sqrt(n):
+# at n=25 that factor is 2.064/5 = 0.413 against 1.2415 at n=5, a 3x tightening
+# to roughly +/- 0.025. That is the resolution needed to call a 5-point gap, and
+# 5 seeds is simply not enough to settle anything this project cares about.
+#
+# The same arithmetic on acc_contrastive (half-width 0.1427 -> sd 0.115) says
+# ~127 seeds to resolve 4 points. That is not a seed-count problem. The
+# contrastive subset is too small, and no amount of compute fixes it -- it needs
+# more contrastive templates. Do NOT report a contrastive winner from this run.
+#
+# WHY `split` IS AN AXIS. scripts/eval_sizes.py showed the contrastive dev
+# subset swinging between 17 and 60 examples across seeds, because
+# template_disjoint stratifies by label only and lets the difficulty mix fall
+# where it may. template_disjoint_balanced stratifies by (label, difficulty)
+# instead and holds the subset at 42-43 every seed: size sd 16.27 -> 0.53.
+#
+# Whether that actually shrinks the ACCURACY sd is a separate question, and
+# guessing it is how the last three claims went wrong. So both splits run here
+# and the reduction gets measured. The split does not enter the bank cache key,
+# so this axis is free.
+#
+# COST. Banks are cached on (arm, pooling, model, batch_size). decoder x last
+# and decoder x mean exist from pooling_sweep, encoder x last from
+# arm_comparison. Only encoder x mean is a new forward pass, and bge-base is
+# 12 layers x 768 dims, so the bank is small. The remaining 400 runs are linear
+# heads on cached features.
+#
+#   chartgen sweep configs/sweeps/arm_pooling.yaml
+#
+# Read it with the paired test, never off the sorted table:
+#   python scripts/compare.py arm_pooling --paired arm=decoder,pooling=mean,layer=-1 arm=encoder,pooling=mean,layer=-1 --metric accuracy
+
+# VERSION 2. The `arm_pooling` records already in artifacts/runs/ are VOID --
+# eight of their sixteen configs are duplicates. _build_extractor hardcoded
+# pooling="cls" on the encoder arm, so the `pooling` axis had no effect there
+# and encoder x {last, mean} was one computation under two config_ids, writing
+# metrics identical to sixteen decimal places. Do not read those rows; the
+# experiment name is bumped so they cannot be mixed in.
+#
+# The same bug also means `cls` -- the readout bge is actually trained for --
+# was never in the grid as an explicit value, even though it is what the
+# encoder had been silently using all along. It is in the grid now, for both
+# arms. On a causal decoder `cls` reads hidden[:, 0], the first token's state,
+# which has attended to nothing; that is a legitimate floor rather than an
+# error, and it is informative to see how far below `last` it sits.
+
+# VERSION 3. Same grid as v2, run on corpus 4a9473f176ea (93 templates) instead
+# of 73c1802b0c6e (73). The experiment name tracks the corpus on purpose: a
+# single experiment holding records from two corpora is one compare.py would
+# refuse to tabulate, correctly, since accuracies across corpora are not
+# comparable.
+#
+# per_class stays at the 200 default. v3 therefore differs from v2 in exactly
+# one respect -- the corpus -- which makes it a clean replication test of the
+# v2 result rather than a confound:
+#
+#   acc_easy          encoder +0.1021 [+0.0705, +0.1337]   1-23   p=0.0000
+#   acc_contrastive   decoder +0.1397 [+0.0782, +0.2013]  21-3    p=0.0003
+#     numeric         decoder +0.2925 [+0.1857, +0.3993]  16-2    p=0.0013
+#     textual         decoder +0.1813 [+0.0764, +0.2863]   9-0    p=0.0039
+#     hybrid          no difference   +0.0252             12-6    p=0.2379
+#
+# A trade-off that survives a corpus change is a property of the arms. One that
+# does not was a property of those 73 templates. Either answer is worth having,
+# and v3 is what distinguishes them.
+#
+# All six feature banks are new: different templates mean different questions
+# mean different cache keys. Budget one Qwen2.5-1.5B pass per decoder pooling
+# (3) and one bge pass per encoder pooling (3) over 600 questions.
+
+experiment: arm_pooling_v3
+
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+        15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+
+fixed:
+  backend: numpy
+  max_epochs: 200
+  run_gate: false
+
+axes:
+  arm: [decoder, encoder]
+
+  # Both splits, so the variance reduction is measured rather than assumed.
+  # These two are NOT comparable with each other as accuracy numbers -- they are
+  # different dev sets. Compare arms WITHIN a split, and compare the splits only
+  # on their interval widths.
+  split: [template_disjoint, template_disjoint_balanced]
+
+  # cls is included because it is the encoder's trained readout and the one it
+  # had been using all along without saying so -- leaving it out would compare
+  # bge at two poolings it was not built for. max is left out: it was worse than
+  # both last and mean at every depth in pooling_sweep, so carrying it widens
+  # the comparison surface for no gain.
+  pooling: [cls, last, mean]
+
+  # Depth-relative specs ONLY. Qwen2.5-1.5B has 28 layers, bge-base has 12, so
+  # an absolute index is a different depth in each and the arms stop being
+  # comparable. select_layers raises on an out-of-range absolute index, so this
+  # is enforced rather than merely intended.
+  layer: [-1, mean]

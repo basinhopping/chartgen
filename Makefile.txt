@@ -1,0 +1,153 @@
+# chartgen
+#
+# `make help` lists everything. The targets are grouped by when you need them:
+# setup, data, router experiments, the system, and node operations.
+
+SHELL := /bin/bash
+PY    ?= python3
+VENV  ?= .venv
+
+.DEFAULT_GOAL := help
+.PHONY: help setup setup-uv setup-models setup-node env test lint \
+        db-up db-down db-migrate db-migrate-novector db-health db-shell \
+        dataset dataset-health gate ingest ingest-small \
+        router-hashed router-decoder router-encoder \
+        sweep-layer sweep-trainsize sweep-arms ablation ask serve serve-offline \
+        clean clean-cache clean-runs preflight launch stop status
+
+help:  ## list targets
+	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
+	  | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[1m%-22s\033[0m %s\n", $$1, $$2}'
+
+# ------------------------------------------------------------------ setup
+setup-uv:  ## same as setup but via uv (no python3-venv/pip needed)
+	uv venv $(VENV)
+	uv pip install --python $(VENV)/bin/python -e '.[dev]'
+	@echo
+	@echo "core installed via uv. Activate with: source $(VENV)/bin/activate"
+
+setup:  ## create the venv and install the core package (no GPU needed)
+	$(PY) -m venv $(VENV)
+	$(VENV)/bin/pip install --upgrade pip
+	$(VENV)/bin/pip install -e '.[dev]'
+	@echo
+	@echo "core installed. Everything in 'make dataset-health', 'make gate' and"
+	@echo "'make router-hashed' works now, with no GPU and no model weights."
+	@echo "For the model arms:  make setup-models"
+
+setup-models:  ## add torch + transformers (needs ~3GB)
+	$(VENV)/bin/pip install -e '.[models,db,serve]'
+
+setup-node:  ## node install: CUDA torch first, then everything else
+	@echo "CUDA 12.8 wheel (Blackwell/H100). Change the index for a different CUDA."
+	$(VENV)/bin/pip install torch --index-url https://download.pytorch.org/whl/cu128
+	$(VENV)/bin/pip install -e '.[models,db,serve,dev]'
+	$(VENV)/bin/python -c "import torch;print('torch',torch.__version__,'cuda',torch.cuda.is_available())"
+
+env:  ## copy .env.example to .env
+	@test -f .env && echo ".env already exists; not overwriting" || \
+	  (cp .env.example .env && echo "wrote .env -- set CHARTGEN_SEC_USER_AGENT")
+
+test:  ## run the test suite (pytest if present, else the bundled runner)
+	@$(PY) -m pytest -q 2>/dev/null || $(PY) tests/_minirunner.py
+
+lint:  ## ruff
+	$(PY) -m ruff check src tests
+
+# --------------------------------------------------------------- database
+db-up:  ## start Postgres + pgvector
+	docker compose up -d
+	@echo "waiting for health ..."
+	@for i in $$(seq 1 30); do \
+	  docker compose exec -T postgres pg_isready -U chartgen -d chartgen >/dev/null 2>&1 && break; \
+	  sleep 1; done
+	@docker compose exec -T postgres pg_isready -U chartgen -d chartgen
+
+db-down:  ## stop Postgres (keeps the volume)
+	docker compose down
+
+db-migrate:  ## apply sql/*.sql including pgvector
+	$(PY) -m chartgen.cli db-migrate
+
+db-migrate-novector:  ## apply only the plain-PostgreSQL migrations
+	$(PY) -m chartgen.cli db-migrate --no-vector
+
+db-health:  ## is the database present, migrated, populated, dimensionally consistent
+	$(PY) -m chartgen.cli db-health
+
+db-shell:  ## psql into the dev database
+	docker compose exec postgres psql -U chartgen -d chartgen
+
+# ------------------------------------------------------------------- data
+dataset:  ## generate the router training set
+	$(PY) -m chartgen.cli dataset-build
+
+dataset-health:  ## THE LEAKAGE CHECK. Run after any template edit.
+	$(PY) -m chartgen.cli dataset-health
+
+ingest:  ## full ingest from SEC EDGAR (needs CHARTGEN_SEC_USER_AGENT)
+	$(PY) -m chartgen.cli ingest --years 5
+
+ingest-small:  ## three filers, two years, no embeddings -- a fast smoke test
+	$(PY) -m chartgen.cli ingest --tickers AAPL,MSFT,NVDA --years 2 --skip-embeddings
+
+# ---------------------------------------------------------------- router
+gate:  ## convergence gate (hashed features; needs nothing)
+	$(PY) -m chartgen.cli gate --arm hashed
+
+router-hashed:  ## router with hashed stand-in features, 5 seeds
+	$(PY) -m chartgen.cli router-run --arm hashed --seeds 5
+
+router-decoder:  ## router on frozen Qwen hidden states, 5 seeds
+	$(PY) -m chartgen.cli router-run --arm decoder --layer 14 --seeds 5
+
+router-encoder:  ## router on frozen bge embeddings, 5 seeds
+	$(PY) -m chartgen.cli router-run --arm encoder --seeds 5
+
+sweep-layer:  ## which decoder layer routes best
+	$(PY) -m chartgen.cli sweep configs/sweeps/layer_sweep.yaml
+
+sweep-trainsize:  ## how much labelled data the head needs
+	$(PY) -m chartgen.cli sweep configs/sweeps/trainsize_sweep.yaml
+
+sweep-arms:  ## decoder vs encoder, the main results table
+	$(PY) -m chartgen.cli sweep configs/sweeps/arm_comparison.yaml
+
+# ---------------------------------------------------------------- system
+ablation:  ## five-configuration ablation
+	$(PY) -m chartgen.cli ablation
+
+ask:  ## one question end to end. Q="..." make ask
+	$(PY) -m chartgen.cli ask "$(or $(Q),What was Apple's revenue in 2023?)"
+
+serve:  ## demo server on :8000
+	$(PY) -m chartgen.cli serve
+
+serve-offline:  ## demo server with stub backend, no weights needed
+	$(PY) -m chartgen.cli serve --offline
+
+# ------------------------------------------------------------------ node
+preflight:  ## check the GPU node before launching
+	bash scripts/node/preflight.sh
+
+launch:  ## launch tonight's batch. CONFIG=... make launch
+	bash scripts/node/launch_night.sh $(or $(CONFIG),configs/sweeps/layer_sweep.yaml)
+
+stop:  ## stop everything and confirm the GPUs are free
+	bash scripts/node/stop_all.sh
+
+status:  ## recent runs
+	@echo "last 12 runs:"
+	@tail -n 12 artifacts/runs/index.csv 2>/dev/null | column -t -s, || echo "  (none yet)"
+
+# ----------------------------------------------------------------- clean
+clean-cache:  ## delete cached feature banks (they rebuild)
+	rm -rf artifacts/cache && echo "feature cache cleared"
+
+clean-runs:  ## DANGER: delete every run record
+	@read -p "delete ALL run records in artifacts/runs? [y/N] " a; \
+	  [ "$$a" = "y" ] && rm -rf artifacts/runs && echo "deleted" || echo "kept"
+
+clean:  ## remove build and test artifacts (not runs, not data)
+	find . -type d -name __pycache__ -prune -exec rm -rf {} +
+	rm -rf .pytest_cache .ruff_cache build dist *.egg-info
